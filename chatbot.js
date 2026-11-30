@@ -1066,21 +1066,153 @@ async function revealBotMessage({ text = '', feedback = null, sources = null, id
   return msg;
 }
 
-const DEFAULT_SUGGESTIONS = ['Cannot login / forgot password','Printer not working','WiFi / Internet is down','Computer is running slow','Software installation help','Create a support ticket'];
+const SUGGESTION_DISPLAY_MS = 10000;
+let suggestionExpiryTimer = null;
 
 function resetSuggestions() {
-  const c = document.getElementById('suggestContainer'); if (!c) return; c.innerHTML = '';
-  DEFAULT_SUGGESTIONS.forEach(text => {
-    const btn = document.createElement('button'); btn.className = 'suggestion'; btn.textContent = text;
-    btn.addEventListener('click', () => { document.getElementById('messageInput').value = text; handleSend(); });
-    c.appendChild(btn);
+  if (suggestionExpiryTimer) {
+    clearTimeout(suggestionExpiryTimer);
+    suggestionExpiryTimer = null;
+  }
+  const container = document.getElementById('suggestContainer');
+  if (!container) return;
+  container.querySelectorAll('.suggestion').forEach(btn => {
+    if (typeof btn.getAnimations === 'function') {
+      btn.getAnimations().forEach(animation => animation.cancel());
+    }
   });
+  container.innerHTML = '';
+  container.hidden = true;
+  container.setAttribute('aria-hidden', 'true');
+}
+
+function showSuggestions(items, duration = SUGGESTION_DISPLAY_MS) {
+  resetSuggestions();
+  const container = document.getElementById('suggestContainer');
+  if (!container || !Array.isArray(items) || !items.length) return;
+
+  const limitedItems = items.slice(0, 2);
+  container.hidden = false;
+  container.setAttribute('aria-hidden', 'false');
+
+  limitedItems.forEach(item => {
+    const suggestion = typeof item === 'string'
+      ? { label: item, onClick: () => {
+          const input = document.getElementById('messageInput');
+          if (input) {
+            input.value = item;
+            handleSend();
+          }
+        } }
+      : item;
+
+    if (!suggestion || !suggestion.label || typeof suggestion.onClick !== 'function') return;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'suggestion';
+    button.textContent = suggestion.label;
+    button.setAttribute('aria-label', suggestion.label);
+    button.addEventListener('click', () => {
+      resetSuggestions();
+      suggestion.onClick();
+    }, { once: true });
+    container.appendChild(button);
+
+    if (typeof button.animate === 'function') {
+      button.animate(
+        [{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 180, easing: 'ease-out', fill: 'both' }
+      );
+    }
+  });
+
+  if (!container.children.length) {
+    resetSuggestions();
+    return;
+  }
+
+  suggestionExpiryTimer = setTimeout(() => {
+    const buttons = Array.from(container.querySelectorAll('.suggestion'));
+    buttons.forEach(button => {
+      if (typeof button.animate === 'function') {
+        const fade = button.animate(
+          [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(4px)' }],
+          { duration: 220, easing: 'ease-in', fill: 'forwards' }
+        );
+        fade.onfinish = () => {
+          if (container.contains(button)) button.remove();
+          if (!container.querySelector('.suggestion')) {
+            container.hidden = true;
+            container.setAttribute('aria-hidden', 'true');
+          }
+        };
+      } else {
+        button.remove();
+      }
+    });
+    suggestionExpiryTimer = null;
+    if (!container.querySelector('.suggestion')) {
+      container.hidden = true;
+      container.setAttribute('aria-hidden', 'true');
+    }
+  }, Math.max(1000, Number(duration) || SUGGESTION_DISPLAY_MS));
 }
 
 function addSuggestion(text, onClick) {
-  const btn = document.createElement('button'); btn.className = 'suggestion'; btn.textContent = text;
-  btn.addEventListener('click', onClick);
-  document.getElementById('suggestContainer').appendChild(btn);
+  if (typeof onClick !== 'function') return;
+  const container = document.getElementById('suggestContainer');
+  const existing = container
+    ? Array.from(container.querySelectorAll('.suggestion')).map(button => ({
+        label: button.textContent,
+        onClick: () => {
+          const input = document.getElementById('messageInput');
+          if (input) { input.value = button.textContent; handleSend(); }
+        }
+      }))
+    : [];
+  showSuggestions([...existing, { label: text, onClick }].slice(0, 2));
+}
+
+function getContextualSuggestions(userText, aiResult) {
+  const text = String(userText || '').toLowerCase();
+  const category = String(aiResult?.category || '').toLowerCase();
+
+  if (aiResult?.suggestTicket) {
+    return [
+      { label: '🎫 Create ticket now', onClick: () => openAIFilledTicket() },
+      { label: '✍️ Fill ticket manually', onClick: () => openTicketModal({ title: userText }) }
+    ];
+  }
+
+  const suggestionsByCategory = {
+    network: ['Test my network connection', 'Help me troubleshoot my router'],
+    hardware: ['Run hardware troubleshooting', 'Check possible hardware faults'],
+    software: ['Help me troubleshoot this software', 'Check software installation steps'],
+    account: ['Help me recover my account', 'Check account access settings'],
+    email: ['Troubleshoot my email', 'Check email configuration'],
+    security: ['Show me security best practices', 'Help me secure this device'],
+    other: ['Search the knowledge base', 'Create a support ticket']
+  };
+
+  let detectedCategory = category;
+  if (!suggestionsByCategory[detectedCategory]) {
+    if (/wifi|wi-fi|internet|network|router|connection|ethernet/.test(text)) detectedCategory = 'network';
+    else if (/printer|keyboard|mouse|screen|monitor|laptop|computer|hardware/.test(text)) detectedCategory = 'hardware';
+    else if (/install|software|application|app|program|update/.test(text)) detectedCategory = 'software';
+    else if (/login|log in|password|account|sign in|authentication/.test(text)) detectedCategory = 'account';
+    else if (/email|outlook|gmail|mailbox/.test(text)) detectedCategory = 'email';
+    else if (/virus|malware|hacked|security|phishing/.test(text)) detectedCategory = 'security';
+  }
+
+  if (!suggestionsByCategory[detectedCategory]) return [];
+  return suggestionsByCategory[detectedCategory].map(label => ({
+    label,
+    onClick: () => {
+      const input = document.getElementById('messageInput');
+      if (input) { input.value = label; handleSend(); }
+    }
+  }));
 }
 
 /* ══════════════════════════════════════════
@@ -2148,6 +2280,7 @@ async function handleSend() {
   const text    = input.value.trim();
   const hasAtt  = chatAttachments.length > 0;
   if (!text && !hasAtt) return;
+  resetSuggestions(); // Suggestions belong to the previous turn; clear them as soon as a new turn starts.
 
   const firstImg = chatAttachments.find(a => a.type.startsWith('image/'));
   const userMsg  = appendMessage({ from:'user', text: text || '(Attached file)', imageDataUrl: firstImg?.dataUrl });
@@ -2169,7 +2302,6 @@ async function handleSend() {
     ]);
 
     hideTyping();
-    resetSuggestions();
 
     const botId = uid('m');
     const fbCtx = aiResult.feedbackCtx
@@ -2192,10 +2324,8 @@ async function handleSend() {
       ai: !!fbCtx,
     }]);
 
-    if (aiResult.suggestTicket) {
-      addSuggestion('🎫 Create ticket now', () => openAIFilledTicket());
-      addSuggestion('✍️ Fill manually', () => openTicketModal({ title: text }));
-    }
+    const contextualSuggestions = getContextualSuggestions(text, aiResult);
+    if (contextualSuggestions.length) showSuggestions(contextualSuggestions);
   } catch (error) {
     console.error('[Chat send]', error);
     hideTyping();
@@ -2507,7 +2637,13 @@ function showWelcome() {
   localMessages = []; conversationHistory.length = 0; lastRetrieval = [];
   document.getElementById('messages').innerHTML = '';
   appendMessage({ from: 'bot', text: `Hello ${currentProfile.name}! 👋 I'm the Kelvinet AI IT Assistant. How can I help you today?`, save: true });
-  resetSuggestions();
+  showSuggestions([
+    { label: '🎫 Create a support ticket', onClick: () => openTicketModal({}) },
+    { label: '💡 Explore IT help topics', onClick: () => {
+      const input = document.getElementById('messageInput');
+      if (input) { input.value = 'What IT support topics can you help me with?'; handleSend(); }
+    } }
+  ]);
 }
 
 /** Rebuilds the screen and the AI's memory of the conversation from a saved copy. */
