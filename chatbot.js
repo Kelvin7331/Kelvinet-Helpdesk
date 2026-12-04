@@ -476,12 +476,26 @@ function ensureEnhancementStyles() {
     .kv-kb-skeleton .kv-skeleton-line:nth-child(2) { width: 94%; margin-top: 20px; }
     .kv-kb-skeleton .kv-skeleton-line:nth-child(3) { width: 82%; }
     .kv-kb-skeleton .kv-skeleton-line:nth-child(4) { width: 38%; margin-top: 18px; }
-    .kv-voice-btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-width:42px; min-height:42px; border:1px solid var(--border,rgba(130,145,160,.3)); border-radius:10px; background:var(--surface,transparent); color:var(--text,var(--text1,#dce6ef)); cursor:pointer; }
-    .kv-voice-btn[disabled] { opacity:.5; cursor:not-allowed; }
-    .kv-voice-btn.is-listening { color:#fff; background:#dc3545; border-color:#dc3545; animation:kvVoicePulse 1.2s ease-in-out infinite; }
-    @keyframes kvVoicePulse { 50% { box-shadow:0 0 0 5px rgba(220,53,69,.16); } }
-    .kv-voice-status { font-size:12px; color:var(--text3,#8a96a3); margin:0 8px; align-self:center; }
-    @media (prefers-reduced-motion: reduce) { .kv-skeleton,.kv-voice-btn.is-listening { animation:none !important; } }
+    .kv-voice-btn { position:relative; display:inline-flex; flex:0 0 44px; align-items:center; justify-content:center; width:44px; min-width:44px; height:44px; min-height:44px; padding:0; border:1px solid var(--border,rgba(130,145,160,.28)); border-radius:13px; background:var(--surface,rgba(15,35,55,.06)); color:var(--text,var(--text1,#dce6ef)); font-size:16px; line-height:1; cursor:pointer; box-shadow:0 2px 7px rgba(0,0,0,.07); transition:background .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,transform .18s ease; -webkit-tap-highlight-color:transparent; }
+    .kv-voice-btn:hover:not(:disabled) { color:#12b8d5; border-color:rgba(18,184,213,.65); background:rgba(18,184,213,.09); box-shadow:0 4px 12px rgba(18,184,213,.13); transform:translateY(-1px); }
+    .kv-voice-btn:active:not(:disabled) { transform:translateY(0) scale(.96); }
+    .kv-voice-btn:focus-visible { outline:3px solid rgba(18,184,213,.35); outline-offset:2px; }
+    .kv-voice-btn[disabled] { opacity:.48; cursor:not-allowed; box-shadow:none; }
+    .kv-voice-btn.is-listening { color:#fff; background:#dc3545; border-color:#dc3545; box-shadow:0 0 0 3px rgba(220,53,69,.13); animation:kvVoicePulse 1.2s ease-in-out infinite; }
+    .kv-voice-btn.is-listening:hover { color:#fff; background:#c82333; border-color:#c82333; }
+    @keyframes kvVoicePulse { 50% { box-shadow:0 0 0 6px rgba(220,53,69,.17); } }
+    .kv-voice-status { display:inline-flex; align-items:center; max-width:230px; min-width:0; font-size:11px; line-height:1.35; color:var(--text3,#8a96a3); margin:0 7px; align-self:center; }
+    .kv-voice-status:empty { display:none; }
+    .kv-voice-discard { border:0; background:transparent; color:var(--text3,#8a96a3); font:inherit; font-size:11px; padding:5px 7px; border-radius:7px; cursor:pointer; }
+    .kv-voice-discard:hover { color:#dc3545; background:rgba(220,53,69,.08); }
+    .kv-voice-discard:focus-visible { outline:2px solid rgba(18,184,213,.55); outline-offset:2px; }
+    .kv-voice-discard[hidden] { display:none !important; }
+    .kv-ticket-skeleton td { padding:13px 10px; }
+    .kv-ticket-skeleton .kv-skeleton-line { width:85%; }
+    .kv-chat-skeleton { padding:12px; border:1px solid var(--border,rgba(130,145,160,.15)); border-radius:10px; margin:8px 0; }
+    .kv-voice-status.is-listening { padding:5px 9px; border-radius:999px; color:#dc3545; background:rgba(220,53,69,.09); font-weight:600; }
+    @media (max-width:560px) { .kv-voice-btn { flex-basis:42px; width:42px; min-width:42px; height:42px; min-height:42px; border-radius:12px; } .kv-voice-status { max-width:145px; font-size:10px; margin:0 5px; } }
+    @media (prefers-reduced-motion: reduce) { .kv-skeleton,.kv-voice-btn,.kv-voice-btn.is-listening { animation:none !important; transition:none !important; } }
   `;
   document.head.appendChild(style);
 }
@@ -496,35 +510,91 @@ function setupVoiceInput() {
   const input = document.getElementById('messageInput');
   const sendBtn = document.getElementById('sendBtn');
   if (!input || !sendBtn || document.getElementById('voiceInputBtn')) return;
+
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const button = document.createElement('button');
   button.type = 'button'; button.id = 'voiceInputBtn'; button.className = 'kv-voice-btn';
   button.title = Recognition ? 'Explain your issue using your voice' : 'Voice input is not supported by this browser';
   button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', 'false');
   button.innerHTML = '<i class="fas fa-microphone" aria-hidden="true"></i>';
-  const status = document.createElement('span'); status.className = 'kv-voice-status'; status.id = 'voiceInputStatus';
-  status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
+
+  const status = document.createElement('span');
+  status.className = 'kv-voice-status'; status.id = 'voiceInputStatus';
+  status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+
+  const discard = document.createElement('button');
+  discard.type = 'button'; discard.className = 'kv-voice-discard';
+  discard.id = 'voiceInputDiscard'; discard.textContent = 'Discard transcript';
+  discard.setAttribute('aria-label', 'Discard dictated text'); discard.hidden = true;
+
   sendBtn.parentElement?.insertBefore(button, sendBtn);
   button.insertAdjacentElement('afterend', status);
-  if (!Recognition) { button.disabled = true; status.textContent = 'Voice input unavailable in this browser'; return; }
+  status.insertAdjacentElement('afterend', discard);
 
-  let recognition = null, listening = false, finalTranscript = '';
+  if (!Recognition) {
+    button.disabled = true;
+    status.textContent = 'Voice input unavailable in this browser';
+    return;
+  }
+
+  let recognition = null;
+  let listening = false;
+  let finalTranscript = '';
+  let originalText = '';
+  let dictatedText = '';
+
+  const updateComposer = () => {
+    const combined = [originalText.trim(), dictatedText.trim()].filter(Boolean).join(originalText.trim() && dictatedText.trim() ? ' ' : '');
+    input.value = combined;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    discard.hidden = !dictatedText.trim();
+  };
+
   const setListening = active => {
-    listening = active; button.classList.toggle('is-listening', active);
-    button.innerHTML = active ? '<i class="fas fa-stop" aria-hidden="true"></i>' : '<i class="fas fa-microphone" aria-hidden="true"></i>';
+    listening = active;
+    button.classList.toggle('is-listening', active);
+    status.classList.toggle('is-listening', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.innerHTML = active
+      ? '<i class="fas fa-stop" aria-hidden="true"></i>'
+      : '<i class="fas fa-microphone" aria-hidden="true"></i>';
     button.title = active ? 'Stop voice input' : 'Start voice input';
     button.setAttribute('aria-label', button.title);
-    status.textContent = active ? 'Listening… speak clearly, then stop' : '';
+    if (active) status.textContent = 'Listening… speak clearly, then stop';
+    else if (!status.dataset.error) status.textContent = dictatedText.trim() ? 'Transcript ready — review or edit before sending' : '';
   };
+
+  discard.addEventListener('click', () => {
+    if (listening) recognition?.stop();
+    dictatedText = ''; finalTranscript = '';
+    input.value = originalText;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    discard.hidden = true;
+    status.dataset.error = '';
+    status.textContent = 'Dictated text discarded';
+    window.setTimeout(() => { if (!listening && !dictatedText) status.textContent = ''; }, 2200);
+  });
+
   button.addEventListener('click', () => {
     if (listening) { recognition?.stop(); return; }
+    if (!window.isSecureContext && location.hostname !== 'localhost') {
+      status.dataset.error = '1';
+      status.textContent = 'Voice input requires HTTPS. Open the secure site or type your message.';
+      return;
+    }
     try {
       recognition = new Recognition();
-      recognition.lang = (navigator.language || 'en-KE');
+      recognition.lang = navigator.language || 'en-KE';
       recognition.continuous = true;
       recognition.interimResults = true;
       finalTranscript = '';
-      const original = input.value.trim();
+      originalText = input.value.trim();
+      dictatedText = '';
+      discard.hidden = true;
+      status.dataset.error = '';
+
+      recognition.onstart = () => setListening(true);
       recognition.onresult = event => {
         let interim = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -532,17 +602,41 @@ function setupVoiceInput() {
           if (event.results[i].isFinal) finalTranscript += phrase + ' ';
           else interim += phrase;
         }
-        const spoken = (finalTranscript + interim).trim();
-        input.value = [original, spoken].filter(Boolean).join(original && spoken ? ' ' : '');
-        input.dispatchEvent(new Event('input', {bubbles:true}));
+        dictatedText = (finalTranscript + interim).trim();
+        updateComposer();
+      };
+      recognition.onnomatch = () => {
+        status.dataset.error = '1';
+        status.textContent = 'Speech was not recognised. Try speaking more clearly or type your message.';
       };
       recognition.onerror = event => {
-        const messages = { 'not-allowed':'Microphone permission was denied. Allow microphone access and try again.', 'service-not-allowed':'Speech recognition is blocked by the browser.', 'no-speech':'No speech was detected. Please try again.', 'audio-capture':'No working microphone was found.' };
-        status.textContent = messages[event.error] || `Voice input error: ${event.error}. You can type your message instead.`;
+        const messages = {
+          'not-allowed': 'Microphone permission was denied. Allow microphone access in browser settings and try again.',
+          'service-not-allowed': 'Speech recognition is blocked by the browser or device policy.',
+          'no-speech': 'No speech was detected. Check your microphone and try again.',
+          'audio-capture': 'No working microphone was found. Check your device microphone.',
+          'network': 'Speech recognition needs a working network connection. Check your connection and try again.',
+          'aborted': 'Voice input was stopped.'
+        };
+        status.dataset.error = '1';
+        status.textContent = messages[event.error] || `Voice input error (${event.error}). You can type your message instead.`;
       };
-      recognition.onend = () => setListening(false);
-      recognition.start(); setListening(true); input.focus();
-    } catch (error) { console.warn('[Voice input]', error); status.textContent = 'Could not start voice input. You can type your message instead.'; setListening(false); }
+      recognition.onend = () => {
+        setListening(false);
+        if (dictatedText.trim()) {
+          discard.hidden = false;
+          status.dataset.error = '';
+          status.textContent = 'Transcript ready — review or edit before sending';
+        }
+      };
+      recognition.start();
+      // Do not focus the composer here: on mobile this can unexpectedly open the keyboard.
+    } catch (error) {
+      console.warn('[Voice input]', error);
+      status.dataset.error = '1';
+      status.textContent = 'Could not start voice input. Check microphone permission or type your message instead.';
+      setListening(false);
+    }
   });
 }
 
@@ -1365,7 +1459,19 @@ function renderModalAttachList() {
 function getStatusChipClass(s) { return { open:'chip-open','in-progress':'chip-inprog',waiting:'chip-waiting',resolved:'chip-resolved' }[s] || 'chip-open'; }
 function getPriorityChipClass(p) { return { low:'chip-low',normal:'chip-normal',high:'chip-high',critical:'chip-critical' }[p] || 'chip-normal'; }
 
+function renderTicketSkeleton() {
+  const tbody = document.getElementById('ticketTableBody');
+  const loading = document.getElementById('ticketLoading');
+  if (tbody) {
+    tbody.setAttribute('aria-busy', 'true');
+    const columns = isStaff() ? 8 : 7;
+    tbody.innerHTML = Array.from({ length: 5 }, () => `<tr class="kv-ticket-skeleton">${Array.from({ length: columns }, () => '<td><div class="kv-skeleton kv-skeleton-line"></div></td>').join('')}</tr>`).join('');
+  }
+  if (loading) loading.style.display = 'none';
+}
+
 function setupTicketListener() {
+  renderTicketSkeleton();
   if (ticketListener) { ticketListener(); ticketListener = null; }
   const q = isStaff()
     ? query(collection(db,'tickets'), orderBy('ts','desc'))
@@ -1381,7 +1487,9 @@ function setupTicketListener() {
   }, err => {
     console.error('[Tickets]', err);
     const loading = document.getElementById('ticketLoading');
-    if (loading) { loading.innerHTML = '<i class="fas fa-circle-exclamation" style="color:var(--danger)"></i><p>Could not load tickets. Check Firestore rules.</p>'; }
+    const tbody = document.getElementById('ticketTableBody');
+    if (tbody) { tbody.removeAttribute('aria-busy'); tbody.innerHTML = ''; }
+    if (loading) { loading.innerHTML = '<i class="fas fa-circle-exclamation" style="color:var(--danger)"></i><p>Could not load tickets. Check your connection and Firestore permissions, then try again.</p>'; loading.style.display = 'flex'; }
   });
 }
 
@@ -1390,6 +1498,7 @@ function renderTicketRows(tickets) {
   const empty   = document.getElementById('ticketEmpty');
   const loading = document.getElementById('ticketLoading');
   if (!tbody) return;
+  tbody.removeAttribute('aria-busy');
   if (loading) loading.style.display = 'none';
 
   // Apply client-side filters
@@ -2265,7 +2374,7 @@ async function renderUsersTable() {
         <td style="color:var(--text2);">${escapeHtml(u.email || '')}</td>
         <td><span class="role-badge ${escapeHtml(u.role || 'user')}">${escapeHtml(u.role || 'user')}</span></td>
         <td><span class="chip ${u.disabled ? 'chip-critical' : 'chip-open'}">${u.disabled ? 'Disabled' : 'Active'}</span></td>
-        <td style="color:var(--text2);font-size:12px;white-space:nowrap;">${last ? timeAgo(last) : 'Never'}</td>
+        <td style="color:var(--text2);font-size:12px;white-space:nowrap;" title="${last ? 'Last authenticated access: ' + escapeHtml(formatDate(u.lastLoginAt)) : 'This user has not accessed the platform yet.'}">${last ? escapeHtml(formatDate(u.lastLoginAt)) : 'Never'}</td>
         <td style="font-family:monospace;color:var(--accent);">${st.total}${st.open ? ` <span class="muted small">(${st.open} open)</span>` : ''}</td>
         <td><div class="table-actions">
           <button class="action-btn user-view-btn" data-uid="${escapeHtml(u.uid)}"><i class="fas fa-id-card"></i> Details</button>
@@ -2826,13 +2935,15 @@ function startNewChat() {
 
 async function openChatHistory() {
   const list = document.getElementById('chatHistoryList');
-  list.innerHTML = '<div class="gap-empty"><i class="fas fa-circle-notch fa-spin"></i> Loading…</div>';
+  list.innerHTML = Array.from({length:4}, () => '<div class="kv-chat-skeleton" aria-hidden="true"><div class="kv-skeleton kv-skeleton-line" style="width:46%;height:14px"></div><div class="kv-skeleton kv-skeleton-line" style="width:88%"></div><div class="kv-skeleton kv-skeleton-line" style="width:30%"></div></div>').join('');
+  list.setAttribute('aria-busy','true');
   openModal('chatHistoryBackdrop');
   try {
     const snap = await getDocs(query(chatsCol(), orderBy('updatedAt', 'desc'), limit(50)));
     chatHistoryCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    list.removeAttribute('aria-busy');
     renderChatHistory();
-  } catch (e) { list.innerHTML = '<div class="gap-empty">Could not load your conversations.</div>'; }
+  } catch (e) { list.removeAttribute('aria-busy'); list.innerHTML = '<div class="gap-empty">Could not load your conversations. Check your connection and try again.</div>'; }
 }
 
 function renderChatHistory() {
@@ -3120,7 +3231,11 @@ function bootstrap() {
         await handleSignOut();
         return;
       }
-      updateDoc(doc(db, 'users', user.uid), { lastLoginAt: serverTimestamp() }).catch(() => {});
+      // Records the most recent successful authenticated platform access.
+      // This runs after sign-in and when Firebase restores an existing session on a later visit.
+      updateDoc(doc(db, 'users', user.uid), { lastLoginAt: serverTimestamp() }).catch((e) => {
+        console.warn('[Last active] Could not update lastLoginAt:', e);
+      });
       watchOwnProfile();
 
       // Switch from auth screen to app
