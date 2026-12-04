@@ -7,7 +7,7 @@
  *   • user     → chat + own tickets only
  *   • engineer → all tickets + dashboard + KB
  *   • admin    → everything + user management + role changes
- * - Sequential ticket IDs : T_KT001, T_KT002 … (Firestore transaction)
+ * - Collision-resistant ticket IDs : T_KT… (client-generated; no shared counter)
  * - Real-time listeners    : tickets update live across sessions
  * - Gemini AI responses    : proxied via      Cloudflare service workers — so the API key never touches the browser. 
  * Falls back to an offline keyword bot if the proxy fails.
@@ -65,7 +65,7 @@ import {
   getFirestore, collection, doc, getDoc, getDocs,
   setDoc, addDoc, updateDoc, deleteDoc,
   query, where, orderBy, limit,
-  onSnapshot, serverTimestamp, runTransaction, increment, writeBatch, arrayUnion,
+  onSnapshot, serverTimestamp, increment, writeBatch, arrayUnion,
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { STARTER_KB, STARTER_KB_VERSION, LEGACY_STARTER_TITLES } from './kb-seed.js';
 import { FOUNDER_PROFILE, FOUNDER_KNOWLEDGE } from './founder-profile.js';
@@ -90,7 +90,7 @@ const db   = getFirestore(app);
 /* ══════════════════════════════════════════
    🤖  AI PROXY — Cloudflare Worker
    The AI key lives in the Worker (server side), never in this file.
-   See worker/cloudflare-worker.js and the README.
+   See cloudflare-worker.js and the README.
 ══════════════════════════════════════════ */
 
 // Worker URL (Cloudflare → Workers & Pages → your worker).
@@ -158,6 +158,7 @@ const conversationHistory = [];
 // ── Learning-loop state ──
 let kbCache = [];    // KB docs visible to this user (staff: all, user: approved only)
 let kbListener = null;        // Firestore unsubscribe for the KB listener
+let kbLoading = false;         // true until the first Firestore snapshot arrives
 let appEventsBound  = false;       // bindAppEvents() must only run once per page load
 let loggedGapKeys   = new Set();   // de-duplicates gap logging within a session
 let pendingGapIds   = [];          // gaps to close when an engineer saves an article written from a gap
@@ -323,7 +324,7 @@ async function handleSignOut() {
   if (ticketListener) { ticketListener(); ticketListener = null; }
   if (kbListener) { kbListener(); kbListener = null; }
   localMessages = [];
-  kbCache = []; pendingGapIds = []; gapGroups = []; resolvingTicket = null; lastRetrieval = [];
+  kbCache = []; kbLoading = false; pendingGapIds = []; gapGroups = []; resolvingTicket = null; lastRetrieval = [];
   usersCache = []; ticketsCache = []; userDetailUid = null;
   resetChatState(); chatHistoryCache = [];
   clearPrivateUI();
@@ -448,15 +449,101 @@ function applyRoleUI() {
    Uses a Firestore transaction on meta
    /ticketCounter to guarantee no duplicate IDs even under concurrency
 ══════════════════════════════════════════ */
-async function nextTicketId() {
-  const counterRef = doc(db, 'meta', 'ticketCounter');
-  let newNum = 1;
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(counterRef);
-    newNum = snap.exists() ? (snap.data().count || 0) + 1 : 1;
-    tx.set(counterRef, { count: newNum }, { merge: true });
+function nextTicketId() {
+  // Avoid a globally writable Firestore counter. The ID is a human-readable
+  // timestamp plus cryptographic randomness; the Firestore document ID remains
+  // the authoritative unique key.
+  const timePart = Date.now().toString(36).toUpperCase();
+  const randomPart = (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 6).toUpperCase()
+    : Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `T_KT${timePart}${randomPart}`;
+}
+
+/* ══════════════════════════════════════════
+   ✨  EXPERIENCE ENHANCEMENTS — SKELETONS + VOICE INPUT
+══════════════════════════════════════════ */
+function ensureEnhancementStyles() {
+  if (document.getElementById('kvEnhancementStyles')) return;
+  const style = document.createElement('style');
+  style.id = 'kvEnhancementStyles';
+  style.textContent = `
+    @keyframes kvSkeletonShimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+    .kv-skeleton { color: transparent !important; border-color: transparent !important; background: linear-gradient(90deg,rgba(130,145,160,.10) 25%,rgba(130,145,160,.22) 45%,rgba(130,145,160,.10) 65%) !important; background-size: 200% 100% !important; animation: kvSkeletonShimmer 1.35s ease-in-out infinite; border-radius: 7px; pointer-events: none; }
+    .kv-skeleton-line { height: 11px; border-radius: 6px; margin: 9px 0; }
+    .kv-kb-skeleton { min-height: 150px; padding: 17px; border: 1px solid var(--border,rgba(130,145,160,.18)); border-radius: 12px; background: var(--surface,rgba(130,145,160,.04)); }
+    .kv-kb-skeleton .kv-skeleton-line:nth-child(1) { width: 58%; height: 15px; }
+    .kv-kb-skeleton .kv-skeleton-line:nth-child(2) { width: 94%; margin-top: 20px; }
+    .kv-kb-skeleton .kv-skeleton-line:nth-child(3) { width: 82%; }
+    .kv-kb-skeleton .kv-skeleton-line:nth-child(4) { width: 38%; margin-top: 18px; }
+    .kv-voice-btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-width:42px; min-height:42px; border:1px solid var(--border,rgba(130,145,160,.3)); border-radius:10px; background:var(--surface,transparent); color:var(--text,var(--text1,#dce6ef)); cursor:pointer; }
+    .kv-voice-btn[disabled] { opacity:.5; cursor:not-allowed; }
+    .kv-voice-btn.is-listening { color:#fff; background:#dc3545; border-color:#dc3545; animation:kvVoicePulse 1.2s ease-in-out infinite; }
+    @keyframes kvVoicePulse { 50% { box-shadow:0 0 0 5px rgba(220,53,69,.16); } }
+    .kv-voice-status { font-size:12px; color:var(--text3,#8a96a3); margin:0 8px; align-self:center; }
+    @media (prefers-reduced-motion: reduce) { .kv-skeleton,.kv-voice-btn.is-listening { animation:none !important; } }
+  `;
+  document.head.appendChild(style);
+}
+
+function renderKBSkeleton(grid, count = 6) {
+  if (!grid) return;
+  grid.innerHTML = Array.from({length:count}, () => `<div class="kv-kb-skeleton" aria-hidden="true"><div class="kv-skeleton kv-skeleton-line"></div><div class="kv-skeleton kv-skeleton-line"></div><div class="kv-skeleton kv-skeleton-line"></div><div class="kv-skeleton kv-skeleton-line"></div></div>`).join('');
+  grid.setAttribute('aria-busy', 'true');
+}
+
+function setupVoiceInput() {
+  const input = document.getElementById('messageInput');
+  const sendBtn = document.getElementById('sendBtn');
+  if (!input || !sendBtn || document.getElementById('voiceInputBtn')) return;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const button = document.createElement('button');
+  button.type = 'button'; button.id = 'voiceInputBtn'; button.className = 'kv-voice-btn';
+  button.title = Recognition ? 'Explain your issue using your voice' : 'Voice input is not supported by this browser';
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = '<i class="fas fa-microphone" aria-hidden="true"></i>';
+  const status = document.createElement('span'); status.className = 'kv-voice-status'; status.id = 'voiceInputStatus';
+  status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
+  sendBtn.parentElement?.insertBefore(button, sendBtn);
+  button.insertAdjacentElement('afterend', status);
+  if (!Recognition) { button.disabled = true; status.textContent = 'Voice input unavailable in this browser'; return; }
+
+  let recognition = null, listening = false, finalTranscript = '';
+  const setListening = active => {
+    listening = active; button.classList.toggle('is-listening', active);
+    button.innerHTML = active ? '<i class="fas fa-stop" aria-hidden="true"></i>' : '<i class="fas fa-microphone" aria-hidden="true"></i>';
+    button.title = active ? 'Stop voice input' : 'Start voice input';
+    button.setAttribute('aria-label', button.title);
+    status.textContent = active ? 'Listening… speak clearly, then stop' : '';
+  };
+  button.addEventListener('click', () => {
+    if (listening) { recognition?.stop(); return; }
+    try {
+      recognition = new Recognition();
+      recognition.lang = (navigator.language || 'en-KE');
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      finalTranscript = '';
+      const original = input.value.trim();
+      recognition.onresult = event => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const phrase = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) finalTranscript += phrase + ' ';
+          else interim += phrase;
+        }
+        const spoken = (finalTranscript + interim).trim();
+        input.value = [original, spoken].filter(Boolean).join(original && spoken ? ' ' : '');
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+      };
+      recognition.onerror = event => {
+        const messages = { 'not-allowed':'Microphone permission was denied. Allow microphone access and try again.', 'service-not-allowed':'Speech recognition is blocked by the browser.', 'no-speech':'No speech was detected. Please try again.', 'audio-capture':'No working microphone was found.' };
+        status.textContent = messages[event.error] || `Voice input error: ${event.error}. You can type your message instead.`;
+      };
+      recognition.onend = () => setListening(false);
+      recognition.start(); setListening(true); input.focus();
+    } catch (error) { console.warn('[Voice input]', error); status.textContent = 'Could not start voice input. You can type your message instead.'; setListening(false); }
   });
-  return 'T_KT' + String(newNum).padStart(3, '0');
 }
 
 /* ══════════════════════════════════════════
@@ -472,17 +559,23 @@ function updateKBCounts() {
 }
 
 function setupKBListener() {
+  kbLoading = true;
+  if (document.getElementById('view-kb')?.classList.contains('active')) renderKBSkeleton(document.getElementById('kbGrid'));
   if (kbListener) { kbListener(); kbListener = null; }
   const src = isStaff()
     ? collection(db, 'kb')
     : query(collection(db, 'kb'), where('status', '==', 'approved'));
   kbListener = onSnapshot(src, snap => {
+    kbLoading = false;
     kbCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     updateKBCounts();
     if (document.getElementById('view-kb')?.classList.contains('active')) renderKB();
     if (isStaff() && document.getElementById('view-dashboard')?.classList.contains('active')) renderLearningPanel();
   }, err => {
+    kbLoading = false;
     console.error('[KB]', err);
+    const grid = document.getElementById('kbGrid');
+    if (grid) { grid.removeAttribute('aria-busy'); grid.innerHTML = '<div class="empty-state"><i class="fas fa-triangle-exclamation"></i><p>Could not load Knowledge Base articles. Check your connection and permissions, then try again.</p><button class="btn btn-ghost" type="button" onclick="renderKB()">Retry</button></div>'; }
     showToast('Could not load the Knowledge Base. Check Firestore rules.', 'error');
   });
 }
@@ -959,16 +1052,26 @@ async function submitFeedback(ctx, value, row) {
   row.querySelectorAll('.fb-btn').forEach(b => { b.disabled = true; b.classList.toggle('chosen', b.dataset.v === value); });
   row.querySelector('.fb-label').textContent = value === 'up' ? 'Thanks for the feedback!' : "Thanks, I've noted this so the team can improve it.";
   try {
-    await addDoc(collection(db, 'feedback'), {
+    // Feedback, one-vote-per-user markers and article counters are committed
+    // atomically. Firestore rules verify the paired vote marker with getAfter().
+    const batch = writeBatch(db);
+    const feedbackRef = doc(collection(db, 'feedback'));
+    const articleIds = [...new Set((ctx.articleIds || []).filter(id => typeof id === 'string' && id.length > 0))].slice(0, 5);
+    batch.set(feedbackRef, {
       uid: currentUser.uid, value,
       question: redactSensitive(ctx.question).slice(0, 400),
-      answer:   redactSensitive(ctx.answer).slice(0, 1500),
-      articleIds: ctx.articleIds || [], matched: !!ctx.matched,
-      ts: serverTimestamp(),
+      answer: redactSensitive(ctx.answer).slice(0, 1500),
+      articleIds, matched: !!ctx.matched, ts: serverTimestamp(),
     });
-    // Score the articles that grounded this answer (rules only allow +1 on these two counters)
-    await Promise.all((ctx.articleIds || []).map(id =>
-      updateDoc(doc(db, 'kb', id), value === 'up' ? { helpful: increment(1) } : { unhelpful: increment(1) }).catch(() => {})));
+    for (const articleId of articleIds) {
+      const voteId = `${currentUser.uid}_${articleId}`;
+      batch.set(doc(db, 'kbVotes', voteId), {
+        uid: currentUser.uid, articleId, value, ts: serverTimestamp(),
+      });
+      batch.update(doc(db, 'kb', articleId), value === 'up'
+        ? { helpful: increment(1) } : { unhelpful: increment(1) });
+    }
+    await batch.commit();
     // Remember the rating inside the saved conversation so it is still shown after a reload
     if (ctx.msgId && currentChatId && chatsOn()) {
       updateDoc(bodyDoc(currentChatId), { [`fb.${ctx.msgId}`]: value }).catch(() => {});
@@ -1238,8 +1341,11 @@ function renderChatAttachPreview() {
   });
 }
 function handleModalFileSelect(files) {
+  let accepted = modalAttachments.length;
   for (const f of files) {
+    if (accepted >= 10) { showToast('A ticket can include a maximum of 10 attachments.','warning'); break; }
     if (f.size > CONFIG.MAX_FILE_SIZE_MB * 1024 * 1024) { showToast(`"${f.name}" exceeds ${CONFIG.MAX_FILE_SIZE_MB}MB.`,'error'); continue; }
+    accepted++;
     const r = new FileReader(); r.onload = e => { modalAttachments.push({ name:f.name, type:f.type, dataUrl:e.target.result }); renderModalAttachList(); }; r.readAsDataURL(f);
   }
 }
@@ -1546,12 +1652,12 @@ async function createTicketFromForm() {
   const saveBtn = document.getElementById('saveTicketBtn');
   saveBtn.disabled = true; saveBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Creating…';
   try {
-    const ticketId = await nextTicketId();
+    const ticketId = nextTicketId();
     const ticket   = {
       id: ticketId, title, desc, email, priority, category,
       uid:       currentUser.uid,
       createdBy: currentProfile.name || currentProfile.email,
-      assigned:  assigned === 'unassigned' ? null : assigned,
+      assigned:  isStaff() && assigned !== 'unassigned' ? assigned : null,
       status:    'open',
       ts:        serverTimestamp(),
       notes:     '',
@@ -1717,7 +1823,14 @@ async function clearResolved() {
    📊  DASHBOARD (staff only)
 ═══════════════════════════════════════════════ */
 async function renderDashboard() {
-  const ticketSnap = await getDocs(collection(db,'tickets'));
+  const kpiIds = ['kpiTotal','kpiOpen','kpiProgress','kpiResolved','kpiHigh','kpiKB'];
+  kpiIds.forEach(id => { const el = document.getElementById(id); if (el) { el.classList.add('kv-skeleton'); el.textContent = '000'; } });
+  ['chartCategory','chartPriority'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = Array.from({length:5}, () => '<div class="kv-skeleton kv-skeleton-line" style="height:13px;margin:13px 0;width:100%"></div>').join(''); });
+  const feedLoading = document.getElementById('activityFeed'); if (feedLoading) feedLoading.innerHTML = Array.from({length:4}, () => '<li class="kv-skeleton kv-skeleton-line" style="height:13px;margin:12px 0"></li>').join('');
+  let ticketSnap;
+  try { ticketSnap = await getDocs(collection(db,'tickets')); }
+  catch (error) { console.error('[Dashboard]', error); kpiIds.forEach(id => { const el = document.getElementById(id); if (el) { el.classList.remove('kv-skeleton'); el.textContent = '—'; } }); ['chartCategory','chartPriority'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<p class="empty-state">Could not load dashboard data.</p>'; }); if (feedLoading) feedLoading.innerHTML = '<li>Could not load activity.</li>'; showToast('Could not load dashboard data. Check your connection and permissions.', 'error'); return; }
+  kpiIds.forEach(id => document.getElementById(id)?.classList.remove('kv-skeleton'));
   const tickets = ticketSnap.docs.map(d => d.data());
   const total   = tickets.length;
   const open    = tickets.filter(t=>t.status==='open').length;
@@ -1828,6 +1941,8 @@ async function renderKB() {
   const empty  = document.getElementById('kbEmpty');
   const banner = document.getElementById('kbReviewBanner');
   if (!grid) return;
+  if (kbLoading) { renderKBSkeleton(grid); if (empty) empty.style.display = 'none'; return; }
+  grid.removeAttribute('aria-busy');
 
   const all    = kbCache.map(a => ({ ...a, _st: effectiveStatus(a) }));
   const drafts = all.filter(a => a._st === 'draft');
@@ -1919,12 +2034,24 @@ async function setKBStatus(id, status) {
 }
 
 async function resetKBVotes(id) {
-  if (!confirm('Reset the helpful / not helpful votes for this article?')) return;
+  if (!confirm('Reset the helpful / not helpful votes for this article? This also clears the one-vote-per-user records.')) return;
   try {
-    await updateDoc(doc(db, 'kb', id), { helpful: 0, unhelpful: 0 });
+    const voteSnap = await getDocs(query(collection(db, 'kbVotes'), where('articleId', '==', id)));
+    const voteRefs = voteSnap.docs.map(d => d.ref);
+    // Firestore batches are limited to 500 writes. Reset counters in the first
+    // batch, then remove vote markers in safe chunks so users can vote again.
+    const firstBatch = writeBatch(db);
+    firstBatch.update(doc(db, 'kb', id), { helpful: 0, unhelpful: 0 });
+    voteRefs.slice(0, 499).forEach(ref => firstBatch.delete(ref));
+    await firstBatch.commit();
+    for (let i = 499; i < voteRefs.length; i += 500) {
+      const batch = writeBatch(db);
+      voteRefs.slice(i, i + 500).forEach(ref => batch.delete(ref));
+      await batch.commit();
+    }
     showToast('Votes reset.', 'success');
     closeModal('kbViewBackdrop');
-  } catch (e) { showToast('Could not reset votes.', 'error'); }
+  } catch (e) { console.error('[KB votes]', e); showToast('Could not reset votes.', 'error'); }
 }
 
 function openKBModal(editId = null, prefill = null) {
@@ -2473,6 +2600,7 @@ function bindAppEvents() {
   // Chat send
   const input   = document.getElementById('messageInput');
   const sendBtn = document.getElementById('sendBtn');
+  setupVoiceInput();
   sendBtn?.addEventListener('click', handleSend);
   input?.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing) return;
@@ -2958,6 +3086,7 @@ function applyLogo() {
 }
 
 function bootstrap() {
+  ensureEnhancementStyles();
   ensureResolveModal();
   applyLogo();
   // Restore theme
