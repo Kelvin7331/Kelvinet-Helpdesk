@@ -6,7 +6,6 @@
   
   <!-- Basic SEO Meta Tags -->
   <title>Kelvinet Smart IT Helpdesk | AI-Powered IT Support</title>
-  
   <meta name="description" content="Get instant AI-powered IT support with Kelvinet Smart IT Helpdesk. Troubleshoot computer, software, networking and technical issues, manage support requests and access reliable IT assistance anytime.">
   
   <meta name="keywords" content="Kelvinet Smart IT Helpdesk, AI IT support, online IT helpdesk, IT troubleshooting, technical support Kenya, computer support, network troubleshooting, IT service management, AI support assistant">
@@ -20,7 +19,7 @@
   <meta name="geo.region" content="KE">
   <meta name="geo.placename" content="Kenya">
   
-  <!-- Canonical URL: The actual production URL -->
+  <!-- The actual production URL -->
   <link rel="canonical" href="https://kelvinethelpdesk.vercel.app/">
   
   <!-- Open Graph / Facebook / LinkedIn -->
@@ -642,42 +641,92 @@
 </div>
 
 <!-- Resolve Ticket Modal (staff) -->
-<div class="modal-backdrop" id="resolveBackdrop" aria-hidden="true">
-  <div class="modal modal-lg" 
-      role="dialog" 
-      aria-modal="true" 
-      aria-labelledby="resolveModalTitle" 
-      aria-describedby="resolveSummary">
-    <div class="modal-header">
-      <h3 id="resolveModalTitle">
-        <i class="fas fa-circle-check"></i> Resolve Ticket 
+<div class="modal-backdrop resolve-backdrop" id="resolveBackdrop" aria-hidden="true">
+  <section class="modal modal-lg resolve-dialog" role="dialog" aria-modal="true"
+      aria-labelledby="resolveModalTitle" aria-describedby="resolveModalDescription" tabindex="-1">
+    <div class="modal-header resolve-header">
+      <div class="resolve-heading-copy">
+        <span class="resolve-eyebrow"><i class="fas fa-clipboard-check"></i> TICKET WORKFLOW</span>
+        <h3 id="resolveModalTitle">Resolve support ticket</h3>
+        <p id="resolveModalDescription">Document the fix clearly before closing this ticket.</p>
+      </div>
+      <div class="resolve-header-actions">
         <span id="resolveTicketId" class="tid-pill"></span>
-      </h3>
-      <button class="modal-close" id="closeResolve"><i class="fas fa-times"></i>
-      </button>
-    </div>
-    <div class="modal-body">
-      <div class="resolve-summary" id="resolveSummary"></div>
-      <div class="form-grid">
-        <div class="form-row form-row-full">
-          <label for="resolveCause">Root cause <span class="muted">(optional)</span></label>
-          <input id="resolveCause" type="text" maxlength="200" placeholder="E.g., The print spooler service had stopped">
-        </div>
-        <div class="form-row form-row-full">
-          <label for="resolveText">What fixed it? <span class="req">*</span></label>
-          <textarea id="resolveText" rows="5" maxlength="2000" placeholder="Describe the steps you took, in order…"></textarea>
-          <span class="field-hint"><i class="fas fa-circle-info"></i> Be specific. The user sees this, and it is used to write the Knowledge Base article.</span>
-        </div>
-        <div class="form-row form-row-full">
-          <label class="check-row"><input type="checkbox" id="resolveMakeKB" checked> Create a <strong>draft</strong> Knowledge Base article from this fix (you review it before the chatbot uses it)</label>
-        </div>
+        <button type="button" class="modal-close" id="closeResolve" aria-label="Close resolution dialog">
+          <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
       </div>
     </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" id="cancelResolve">Cancel</button>
-      <button class="btn" id="confirmResolve"><i class="fas fa-circle-check"></i> Resolve Ticket</button>
+
+    <div class="modal-body resolve-body">
+      <section class="resolve-ticket-panel" aria-label="Ticket details">
+        <div class="resolve-section-kicker"><i class="fas fa-ticket-alt"></i> TICKET SUMMARY</div>
+        <div class="resolve-summary" id="resolveSummary"></div>
+      </section>
+
+      <div class="resolve-form-intro">
+        <div>
+          <h4>Resolution record</h4>
+          <p>Capture what happened, what you changed and what the user should verify.</p>
+        </div>
+        <span class="resolve-required-note"><span class="req">*</span> Required</span>
+      </div>
+
+      <div class="resolve-form-section">
+        <div class="resolve-section-heading"><span class="resolve-step-number">01</span><div><h4>Diagnosis and resolution</h4><p>Explain the cause and the final fix.</p></div></div>
+        <div class="form-grid">
+          <div class="form-row form-row-full">
+            <label for="resolveCause">Root cause <span class="muted">(optional · staff only)</span></label>
+            <input id="resolveCause" type="text" maxlength="200" placeholder="E.g. The print spooler service had stopped">
+            <span class="field-hint">Internal technical note. This is not shown to the ticket owner.</span>
+          </div>
+          <div class="form-row form-row-full">
+            <label for="resolveText">Resolution summary <span class="req">*</span></label>
+            <textarea id="resolveText" rows="4" maxlength="2000" minlength="15" required aria-required="true" placeholder="Describe what fixed the issue and the outcome for the user…"></textarea>
+            <span class="field-hint"><i class="fas fa-circle-info"></i> Use clear, concise language. Minimum 15 characters.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="resolve-form-section">
+        <div class="resolve-section-heading"><span class="resolve-step-number">02</span><div><h4>Technical work performed</h4><p>Record the troubleshooting and repair actions.</p></div></div>
+        <div class="form-grid">
+          <div class="form-row form-row-full">
+            <label for="resolveSteps">Steps taken <span class="muted">(optional)</span></label>
+            <textarea id="resolveSteps" rows="3" placeholder="List the checks, commands, configuration changes or repairs performed…"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="resolve-form-section">
+        <div class="resolve-section-heading"><span class="resolve-step-number">03</span><div><h4>User verification and prevention</h4><p>Help the user confirm the service is working and reduce repeat incidents.</p></div></div>
+        <div class="form-grid">
+          <div class="form-row form-row-full">
+            <label for="resolveInstructions">Instructions for the user <span class="req">*</span></label>
+            <textarea id="resolveInstructions" rows="3" required aria-required="true" placeholder="Tell the user exactly how to verify that the issue is fixed…"></textarea>
+          </div>
+          <div class="form-row form-row-full">
+            <label for="resolvePrevention">Prevention recommendations <span class="muted">(optional)</span></label>
+            <textarea id="resolvePrevention" rows="3" placeholder="Share maintenance tips or actions that can help prevent recurrence…"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <label class="resolve-kb-option" for="resolveMakeKB">
+        <span class="resolve-kb-icon"><i class="fas fa-book-open"></i></span>
+        <span class="resolve-kb-copy"><strong>Create a draft Knowledge Base article</strong><small>Generate a draft from this resolution. It will remain unpublished until an authorised staff member reviews it.</small></span>
+        <input type="checkbox" id="resolveMakeKB" checked>
+      </label>
     </div>
-  </div>
+
+    <div class="modal-footer resolve-footer">
+      <span class="resolve-footer-note"><i class="fas fa-shield-alt"></i> Review the details before resolving.</span>
+      <div class="resolve-footer-actions">
+        <button type="button" class="btn btn-ghost" id="cancelResolve">Cancel</button>
+        <button type="button" class="btn" id="confirmResolve"><i class="fas fa-check-circle" aria-hidden="true"></i> Resolve ticket</button>
+      </div>
+    </div>
+  </section>
 </div>
 
 <!-- Chat History Modal -->
@@ -688,10 +737,9 @@
       <button class="modal-close" id="closeChatHistory"><i class="fas fa-times"></i></button>
     </div>
     <div class="modal-body">
-      <div class="search-box" style="margin-bottom:12px;">
-        <i class="fas fa-search"></i>
+      <div class="search-box" style="margin-bottom:12px;"><i class="fas fa-search"></i>
         <input id="chatHistorySearch" type="text" placeholder="Search your conversations…" aria-label="Search saved conversations">
-      </div>
+        </div>
       <div class="gap-list" id="chatHistoryList"></div>
     </div>
     <div class="modal-footer">
@@ -740,22 +788,44 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
 <script type="module" src="chatbot.js"></script>
+
 <style>
   #pwaInstallButton {
-    position: fixed; right: max(16px, env(safe-area-inset-right));
-    bottom: max(16px, env(safe-area-inset-bottom)); z-index: 9998;
-    display: none; align-items: center; gap: 9px; padding: 12px 16px;
-    border: 1px solid rgba(0,210,235,.55); border-radius: 999px;
-    background: #071426; color: #f5fbff; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.2;
-    box-shadow: 0 8px 28px rgba(0,0,0,.28); cursor: pointer;
+    position: fixed; 
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom)); 
+    z-index: 9998;
+    display: none; 
+    align-items: center; 
+    gap: 9px; 
+    padding: 12px 16px;
+    border: 1px solid rgba(0,210,235,.55); 
+    border-radius: 999px;
+    background: #071426; 
+    color: #f5fbff; 
+    font-family: inherit; 
+    font-size: 14px; 
+    font-weight: 600; 
+    line-height: 1.2;
+    box-shadow: 0 8px 28px rgba(0,0,0,.28); 
+    cursor: pointer;
   }
   #pwaInstallButton.is-visible { display: inline-flex; }
-  #pwaInstallButton:focus-visible { outline: 3px solid #00d2eb; outline-offset: 3px; }
-  @media (max-width: 380px) { #pwaInstallButton { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding: 11px 14px; } }
+  #pwaInstallButton:focus-visible { 
+    outline: 3px solid #00d2eb; 
+    outline-offset: 3px; 
+  }
+  @media (max-width: 380px) {
+    #pwaInstallButton { 
+      right: 12px; 
+      bottom: max(12px, env(safe-area-inset-bottom)); 
+      padding: 11px 14px; 
+    }
+  }
 </style>
-<button id="pwaInstallButton" type="button" aria-label="Install Kelvinet Smart IT Helpdesk">
-  <i class="fas fa-download" aria-hidden="true"></i><span>Install app</span>
+<button id="pwaInstallButton" type="button" aria-label="Install Kelvinet Smart IT Helpdesk"><i class="fas fa-download" aria-hidden="true"></i> <span>Install app</span>
 </button>
+
 <script>
 (() => {
   const installButton = document.getElementById('pwaInstallButton');

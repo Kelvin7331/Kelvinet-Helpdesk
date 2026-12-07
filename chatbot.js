@@ -1010,51 +1010,95 @@ async function sendTicketResolutionEmail(ticket) {
   }
 }
 
-/** Fallback modal markup: ensures the Resolve action works even when the page has no resolve modal. */
+/** Keeps the resolution dialog available and upgrades older markup safely. */
 function ensureResolveModal() {
   const existing = document.getElementById('resolveBackdrop');
   if (existing) {
-    // Upgrade an older static modal without replacing the user's existing markup.
-    const missing = [
+    const body = existing.querySelector('.modal-body') || existing.querySelector('[role="dialog"]') || existing.firstElementChild;
+    const fieldTarget = body?.querySelector('.form-grid') || body;
+    const fields = [
       ['resolveSteps', 'Steps taken', 'List the troubleshooting or repair steps performed.'],
       ['resolveInstructions', 'Instructions for the user', 'Explain how the user can verify the fix.'],
       ['resolvePrevention', 'Prevention recommendations', 'Explain how to reduce the chance of recurrence.']
-    ].filter(([id]) => !document.getElementById(id));
-    if (missing.length) {
-      const dialog = existing.querySelector('[role="dialog"]') || existing.firstElementChild || existing;
-      const fields = document.createElement('div');
-      fields.id = 'resolveExtraFields';
-      fields.style.cssText = 'display:grid;gap:12px;margin-top:12px';
-      fields.innerHTML = missing.map(([id,label,placeholder]) => `<label>${label}<textarea id="${id}" rows="3" placeholder="${placeholder}" style="width:100%;box-sizing:border-box"></textarea></label>`).join('');
-      const footer = dialog.querySelector('footer') || document.getElementById('confirmResolve')?.parentElement;
-      if (footer && footer.parentElement === dialog) dialog.insertBefore(fields, footer); else dialog.appendChild(fields);
+    ];
+    if (body) fields.forEach(([id, label, placeholder]) => {
+      if (document.getElementById(id)) return;
+      const row = document.createElement('div');
+      row.className = 'form-row form-row-full';
+      const fieldLabel = document.createElement('label');
+      fieldLabel.htmlFor = id;
+      fieldLabel.textContent = label;
+      const textarea = document.createElement('textarea');
+      textarea.id = id;
+      textarea.rows = 3;
+      textarea.placeholder = placeholder;
+      row.append(fieldLabel, textarea);
+      fieldTarget?.appendChild(row);
+    });
+    ['resolveText', 'resolveInstructions'].forEach(id => {
+      const field = document.getElementById(id);
+      if (field && !field.dataset.validityResetBound) {
+        field.dataset.validityResetBound = 'true';
+        field.addEventListener('input', () => field.setCustomValidity(''));
+      }
+    });
+    const dialog = existing.querySelector('[role="dialog"]');
+    if (dialog && !dialog.dataset.resolveFocusTrap) {
+      dialog.dataset.resolveFocusTrap = 'true';
+      dialog.addEventListener('keydown', event => {
+        if (event.key !== 'Tab') return;
+        const focusable = [...dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null);
+        if (!focusable.length) { event.preventDefault(); dialog.focus(); return; }
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      });
     }
     return;
   }
+
+  // Fallback uses the same class-based structure and styles as the static page modal.
   const wrap = document.createElement('div');
   wrap.id = 'resolveBackdrop';
-  wrap.className = 'modal-backdrop';
+  wrap.className = 'modal-backdrop resolve-backdrop';
   wrap.setAttribute('aria-hidden', 'true');
-  wrap.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.72);align-items:center;justify-content:center;padding:16px;overflow:auto;';
   wrap.innerHTML = `
-    <section role="dialog" aria-modal="true" aria-labelledby="resolveHeading" style="width:min(680px,100%);max-height:92vh;overflow:auto;background:var(--panel,#111827);color:var(--text,#f8fafc);border:1px solid var(--border,rgba(255,255,255,.12));border-radius:16px;padding:22px;box-shadow:0 24px 80px rgba(0,0,0,.45)">
-      <header style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px"><div><h2 id="resolveHeading" style="margin:0">Resolve support ticket</h2><div class="small muted">Ticket <strong id="resolveTicketId"></strong></div></div><button type="button" id="closeResolve" class="btn btn-ghost" aria-label="Close">×</button></header>
-      <div id="resolveSummary" style="padding:12px;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:10px;margin-bottom:16px"></div>
-      <div style="display:grid;gap:12px">
-        <label>Resolution summary <span style="color:#ef4444">*</span><textarea id="resolveText" rows="3" required minlength="15" placeholder="Explain what fixed the user's issue and the outcome." style="width:100%;box-sizing:border-box"></textarea></label>
-        <label>Steps taken <textarea id="resolveSteps" rows="3" placeholder="List the troubleshooting or repair steps performed." style="width:100%;box-sizing:border-box"></textarea></label>
-        <label>Instructions for the user <textarea id="resolveInstructions" rows="3" placeholder="Tell the user what to do to verify the issue is fixed." style="width:100%;box-sizing:border-box"></textarea></label>
-        <label>Prevention recommendations <textarea id="resolvePrevention" rows="2" placeholder="Explain how the user can reduce the chance of recurrence." style="width:100%;box-sizing:border-box"></textarea></label>
-        <label>Internal root cause (staff only) <textarea id="resolveCause" rows="2" placeholder="Record the technical root cause. This is not shown to the ticket owner." style="width:100%;box-sizing:border-box"></textarea></label>
-        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="resolveMakeKB" checked> Create a draft Knowledge Base article from this resolution</label>
+    <section class="modal modal-lg resolve-dialog" role="dialog" aria-modal="true" aria-labelledby="resolveModalTitle" aria-describedby="resolveModalDescription" tabindex="-1">
+      <div class="modal-header resolve-header">
+        <div class="resolve-heading-copy"><span class="resolve-eyebrow"><i class="fas fa-clipboard-check"></i> TICKET WORKFLOW</span><h3 id="resolveModalTitle">Resolve support ticket</h3><p id="resolveModalDescription">Document the fix clearly before closing this ticket.</p></div>
+        <div class="resolve-header-actions"><span id="resolveTicketId" class="tid-pill"></span><button type="button" class="modal-close" id="closeResolve" aria-label="Close resolution dialog"><i class="fas fa-times"></i></button></div>
       </div>
-      <footer style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><button type="button" id="cancelResolve" class="btn btn-ghost">Cancel</button><button type="button" id="confirmResolve" class="btn"><i class="fas fa-circle-check"></i> Resolve Ticket</button></footer>
+      <div class="modal-body resolve-body">
+        <section class="resolve-ticket-panel"><div class="resolve-section-kicker"><i class="fas fa-ticket-alt"></i> TICKET SUMMARY</div><div class="resolve-summary" id="resolveSummary"></div></section>
+        <div class="resolve-form-intro"><div><h4>Resolution record</h4><p>Capture what happened, what you changed and what the user should verify.</p></div><span class="resolve-required-note"><span class="req">*</span> Required</span></div>
+        <div class="resolve-form-section"><div class="resolve-section-heading"><span class="resolve-step-number">01</span><div><h4>Diagnosis and resolution</h4><p>Explain the cause and the final fix.</p></div></div><div class="form-grid">
+          <div class="form-row form-row-full"><label for="resolveCause">Root cause <span class="muted">(optional · staff only)</span></label><input id="resolveCause" type="text" maxlength="200" placeholder="Record the technical root cause"><span class="field-hint">Internal technical note. This is not shown to the ticket owner.</span></div>
+          <div class="form-row form-row-full"><label for="resolveText">Resolution summary <span class="req">*</span></label><textarea id="resolveText" rows="4" maxlength="2000" minlength="15" required aria-required="true" placeholder="Describe what fixed the issue and the outcome for the user…"></textarea><span class="field-hint">Minimum 15 characters.</span></div>
+        </div></div>
+        <div class="resolve-form-section"><div class="resolve-section-heading"><span class="resolve-step-number">02</span><div><h4>Technical work performed</h4><p>Record the troubleshooting and repair actions.</p></div></div><div class="form-grid"><div class="form-row form-row-full"><label for="resolveSteps">Steps taken <span class="muted">(optional)</span></label><textarea id="resolveSteps" rows="3" placeholder="List the checks, configuration changes or repairs performed…"></textarea></div></div></div>
+        <div class="resolve-form-section"><div class="resolve-section-heading"><span class="resolve-step-number">03</span><div><h4>User verification and prevention</h4><p>Help the user confirm the service is working.</p></div></div><div class="form-grid"><div class="form-row form-row-full"><label for="resolveInstructions">Instructions for the user <span class="req">*</span></label><textarea id="resolveInstructions" rows="3" required aria-required="true" placeholder="Tell the user how to verify that the issue is fixed…"></textarea></div><div class="form-row form-row-full"><label for="resolvePrevention">Prevention recommendations <span class="muted">(optional)</span></label><textarea id="resolvePrevention" rows="3" placeholder="Share recommendations to prevent recurrence…"></textarea></div></div></div>
+        <label class="resolve-kb-option" for="resolveMakeKB"><span class="resolve-kb-icon"><i class="fas fa-book-open"></i></span><span class="resolve-kb-copy"><strong>Create a draft Knowledge Base article</strong><small>The draft remains unpublished until reviewed by authorised staff.</small></span><input type="checkbox" id="resolveMakeKB" checked></label>
+      </div>
+      <div class="modal-footer resolve-footer"><span class="resolve-footer-note"><i class="fas fa-shield-alt"></i> Review the details before resolving.</span><div class="resolve-footer-actions"><button type="button" class="btn btn-ghost" id="cancelResolve">Cancel</button><button type="button" class="btn" id="confirmResolve"><i class="fas fa-check-circle"></i> Resolve ticket</button></div></div>
     </section>`;
   document.body.appendChild(wrap);
+  ['resolveText', 'resolveInstructions'].forEach(id => {
+    const field = wrap.querySelector(`#${id}`);
+    field?.addEventListener('input', () => field.setCustomValidity(''));
+  });
+  const generatedDialog = wrap.querySelector('[role="dialog"]');
+  generatedDialog?.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const focusable = [...generatedDialog.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null);
+    if (!focusable.length) { event.preventDefault(); generatedDialog.focus(); return; }
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === generatedDialog)) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
   wrap.addEventListener('click', e => { if (e.target === wrap) closeModal('resolveBackdrop'); });
-  document.getElementById('closeResolve').addEventListener('click', () => closeModal('resolveBackdrop'));
-  document.getElementById('cancelResolve').addEventListener('click', () => closeModal('resolveBackdrop'));
-  document.getElementById('confirmResolve').addEventListener('click', confirmResolve);
+  wrap.querySelector('#closeResolve')?.addEventListener('click', () => closeModal('resolveBackdrop'));
+  wrap.querySelector('#cancelResolve')?.addEventListener('click', () => closeModal('resolveBackdrop'));
+  wrap.querySelector('#confirmResolve')?.addEventListener('click', confirmResolve);
 }
 
 /* ══════════════════════════════════════════
@@ -1651,6 +1695,8 @@ async function openResolveModal(firestoreId) {
       <span class="muted small">${escapeHtml(t.email || '')}</span>
     </div>`;
   document.getElementById('resolveText').value  = t.resolution || t.notes || '';
+  document.getElementById('resolveText')?.setCustomValidity('');
+  document.getElementById('resolveInstructions')?.setCustomValidity('');
   document.getElementById('resolveCause').value = t.rootCause || '';
   if (document.getElementById('resolveSteps')) document.getElementById('resolveSteps').value = t.resolutionSteps || '';
   if (document.getElementById('resolveInstructions')) document.getElementById('resolveInstructions').value = t.userInstructions || '';
@@ -1659,8 +1705,13 @@ async function openResolveModal(firestoreId) {
   mk.checked  = !t.kbConverted;
   mk.disabled = !!t.kbConverted;
   closeModal('ticketDetailBackdrop');
+  const resolveBackdrop = document.getElementById('resolveBackdrop');
+  if (resolveBackdrop) resolveBackdrop.__returnFocus = document.activeElement;
   openModal('resolveBackdrop');
-  document.getElementById('resolveText').focus();
+  const resolveDialog = document.querySelector('#resolveBackdrop [role="dialog"]');
+  const resolveBody = document.querySelector('#resolveBackdrop .modal-body');
+  if (resolveBody) resolveBody.scrollTop = 0;
+  requestAnimationFrame(() => { resolveDialog?.focus({ preventScroll: true }); document.getElementById('resolveText')?.focus({ preventScroll: true }); });
 }
 
 async function confirmResolve() {
@@ -1671,11 +1722,20 @@ async function confirmResolve() {
   const resolutionSteps = document.getElementById('resolveSteps')?.value.trim() || '';
   const userInstructions = document.getElementById('resolveInstructions')?.value.trim() || '';
   const preventionTips = document.getElementById('resolvePrevention')?.value.trim() || '';
-  if (resolution.length < 15) { showToast('Please provide a useful resolution summary (at least 15 characters).', 'error'); return; }
-  if (!userInstructions) { showToast('Please add instructions explaining how the user can verify the fix.', 'error'); return; }
+  if (resolution.length < 15) {
+    const field = document.getElementById('resolveText'); field?.focus(); field?.setCustomValidity('Please enter at least 15 characters.'); field?.reportValidity();
+    showToast('Please provide a useful resolution summary (at least 15 characters).', 'error'); return;
+  }
+  if (!userInstructions) {
+    const field = document.getElementById('resolveInstructions'); field?.setCustomValidity('Please explain how the user can verify the fix.'); field?.focus(); field?.reportValidity();
+    showToast('Please add instructions explaining how the user can verify the fix.', 'error'); return;
+  }
+  document.getElementById('resolveText')?.setCustomValidity('');
+  document.getElementById('resolveInstructions')?.setCustomValidity('');
   const makeKB = document.getElementById('resolveMakeKB').checked && !t.kbConverted;
   const me = currentProfile.name || currentProfile.email;
   const btn = document.getElementById('confirmResolve');
+  if (!btn || btn.disabled) return;
   btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Resolving…';
   const resolvedAtText = new Date().toLocaleString('en-KE');
   try {
@@ -2583,7 +2643,7 @@ async function handleSend() {
    🪟  MODAL HELPERS
 ═══════════════════════════════════════════════ */
 function openModal(id)  { const el = document.getElementById(id); if (el) { el.classList.add('open'); el.setAttribute('aria-hidden','false'); } }
-function closeModal(id) { const el = document.getElementById(id); if (el) { el.classList.remove('open'); el.setAttribute('aria-hidden','true'); } }
+function closeModal(id) { const el = document.getElementById(id); if (el) { el.classList.remove('open'); el.setAttribute('aria-hidden','true'); if (id === 'resolveBackdrop') { const target = el.__returnFocus; el.__returnFocus = null; if (target && typeof target.focus === 'function') requestAnimationFrame(() => target.focus({ preventScroll: true })); } } }
 
 /* ═══════════════════════════════════════════════
    🧭  VIEW NAVIGATION
