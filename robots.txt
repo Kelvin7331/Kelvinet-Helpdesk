@@ -1,0 +1,12 @@
+
+User-agent: *
+Allow: /
+
+# Private application areas
+Disallow: /admin/
+Disallow: /dashboard/
+Disallow: /profile/
+Disallow: /settings/
+
+# Sitemap
+Sitemap: https://kelvinethelpdesk.vercel.app/sitemap.xml
