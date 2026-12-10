@@ -1114,21 +1114,32 @@ function inlineFmt(str) {
 function formatMessageText(raw) {
   if (!raw) return '';
   const lines = String(raw).split('\n');
-  let html = '', inOL = false, inUL = false;
+  let html = '', inOL = false, inUL = false, inCode = false, codeLines = [];
   const closeOL = () => { if (inOL) { html += '</ol>'; inOL = false; } };
   const closeUL = () => { if (inUL) { html += '</ul>'; inUL = false; } };
+  const closeLists = () => { closeOL(); closeUL(); };
   lines.forEach(line => {
     const tr = line.trim();
-    if (!tr) { closeOL(); closeUL(); return; }
+    if (tr.startsWith('```')) {
+      closeLists();
+      if (inCode) { html += `<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`; codeLines = []; inCode = false; }
+      else inCode = true;
+      return;
+    }
+    if (inCode) { codeLines.push(line); return; }
+    if (!tr) { closeLists(); return; }
     const hm = tr.match(/^#{1,4}\s+(.+)/);
-    if (hm) { closeOL(); closeUL(); html += `<h5 class="msg-h">${inlineFmt(hm[1])}</h5>`; return; }
+    if (hm) { closeLists(); html += `<h5 class="msg-h">${inlineFmt(hm[1])}</h5>`; return; }
+    const note = tr.match(/^>\s*(?:\[!(NOTE|TIP|WARNING|IMPORTANT)\]\s*)?(.+)$/i);
+    if (note) { closeLists(); const kind = (note[1] || 'NOTE').toLowerCase(); html += `<blockquote class="kb-callout kb-callout-${kind}"><strong>${kind.toUpperCase()}</strong><p>${inlineFmt(note[2])}</p></blockquote>`; return; }
     const nm = tr.match(/^(\d+)\.\s+(.+)/);
     if (nm) { closeUL(); if (!inOL) { html += '<ol>'; inOL = true; } html += `<li>${inlineFmt(nm[2])}</li>`; return; }
     const bm = tr.match(/^[-•*–]\s+(.+)/);
     if (bm) { closeOL(); if (!inUL) { html += '<ul>'; inUL = true; } html += `<li>${inlineFmt(bm[1])}</li>`; return; }
-    closeOL(); closeUL(); html += `<p>${inlineFmt(tr)}</p>`;
+    closeLists(); html += `<p>${inlineFmt(tr)}</p>`;
   });
-  closeOL(); closeUL();
+  if (inCode) html += `<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`;
+  closeLists();
   return html;
 }
 
@@ -2103,88 +2114,227 @@ const ARTICLE_TEMPLATE = [
 ].join('\n');
 
 async function renderKB() {
-  const filter = (document.getElementById('kbSearch')?.value || '').toLowerCase();
-  const cat    = document.getElementById('kbFilter')?.value  || '';
-  const st     = document.getElementById('kbStatusFilter')?.value || '';
-  const grid   = document.getElementById('kbGrid');
-  const empty  = document.getElementById('kbEmpty');
+  const searchInput = document.getElementById('kbSearch');
+  const filter = (searchInput?.value || '').trim().toLowerCase();
+  const cat = document.getElementById('kbFilter')?.value || '';
+  const st = document.getElementById('kbStatusFilter')?.value || '';
+  const grid = document.getElementById('kbGrid');
+  const empty = document.getElementById('kbEmpty');
   const banner = document.getElementById('kbReviewBanner');
+  const chips = document.getElementById('kbCategoryChips');
+  const resultsTitle = document.getElementById('kbResultsTitle');
+  const resultsMeta = document.getElementById('kbResultsMeta');
+  const clearButton = document.getElementById('kbClearFilters');
   if (!grid) return;
   if (kbLoading) { renderKBSkeleton(grid); if (empty) empty.style.display = 'none'; return; }
   grid.removeAttribute('aria-busy');
 
-  const all    = kbCache.map(a => ({ ...a, _st: effectiveStatus(a) }));
+  const all = kbCache.map(a => ({ ...a, _st: effectiveStatus(a) }));
+  const visible = all.filter(a => isStaff() || a._st === 'approved');
   const drafts = all.filter(a => a._st === 'draft');
   if (banner) {
     if (isStaff() && drafts.length) {
       banner.style.display = 'flex';
-      banner.innerHTML = `<i class="fas fa-clipboard-check"></i><span><strong>${drafts.length}</strong> AI-drafted article${drafts.length > 1 ? 's' : ''} waiting for review. The chatbot does not use drafts until you approve them.</span><button class="btn btn-ghost" id="showDraftsBtn">Review now</button>`;
-      banner.querySelector('#showDraftsBtn').addEventListener('click', () => { document.getElementById('kbStatusFilter').value = 'draft'; renderKB(); });
-    } else banner.style.display = 'none';
+      banner.innerHTML = `<i class="fas fa-clipboard-check"></i><span><strong>${drafts.length}</strong> AI-drafted article${drafts.length > 1 ? 's' : ''} waiting for review. Drafts are excluded from AI retrieval until approved.</span><button class="btn btn-ghost" id="showDraftsBtn" type="button">Review now</button>`;
+      banner.querySelector('#showDraftsBtn')?.addEventListener('click', () => {
+        const status = document.getElementById('kbStatusFilter');
+        if (status) status.value = 'draft';
+        renderKB();
+      });
+    } else if (banner) banner.style.display = 'none';
   }
 
-  const list = all.filter(a => {
-    const ms = !filter || (a.title||'').toLowerCase().includes(filter) || (a.content||'').toLowerCase().includes(filter) || (a.tags||[]).some(t => t.toLowerCase().includes(filter));
-    return ms && (!cat || a.category === cat) && (!st || a._st === st);
-  }).sort((x, y) => (x._st === 'draft' ? 0 : 1) - (y._st === 'draft' ? 0 : 1) || String(x.title).localeCompare(String(y.title)));
+  const categoryCounts = new Map();
+  visible.forEach(article => {
+    const key = String(article.category || 'other').toLowerCase();
+    categoryCounts.set(key, (categoryCounts.get(key) || 0) + 1);
+  });
+  const categories = [...categoryCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  if (chips) {
+    const chip = (value, label, count, active) => `<button type="button" class="kb-category-chip${active ? ' active' : ''}" data-kb-category="${escapeHtml(value)}" aria-pressed="${active ? 'true' : 'false'}"><span>${escapeHtml(label)}</span><small>${count}</small></button>`;
+    chips.innerHTML = chip('', 'All topics', visible.length, !cat) + categories.map(([key, count]) => chip(key, key.charAt(0).toUpperCase() + key.slice(1), count, cat === key)).join('');
+    chips.querySelectorAll('[data-kb-category]').forEach(button => button.addEventListener('click', () => {
+      const next = button.dataset.kbCategory || '';
+      const select = document.getElementById('kbFilter');
+      if (select) select.value = next;
+      renderKB();
+    }));
+  }
+
+  const terms = filter.split(/\s+/).filter(Boolean);
+  const matches = visible.filter(a => {
+    const haystack = `${a.title || ''} ${a.content || ''} ${(a.tags || []).join(' ')} ${a.category || ''}`.toLowerCase();
+    const searchMatch = !terms.length || terms.every(term => haystack.includes(term));
+    return searchMatch && (!cat || String(a.category || 'other').toLowerCase() === cat) && (!st || a._st === st);
+  });
+  matches.sort((x, y) => {
+    if (isStaff() && x._st !== y._st) return x._st === 'draft' ? -1 : 1;
+    if (!filter && !st) {
+      const views = Number(y.views || 0) - Number(x.views || 0);
+      if (views) return views;
+    }
+    const updatedX = x.updatedAt?.toDate ? x.updatedAt.toDate().getTime() : new Date(x.updatedAt || x.ts || x.createdAt || 0).getTime();
+    const updatedY = y.updatedAt?.toDate ? y.updatedAt.toDate().getTime() : new Date(y.updatedAt || y.ts || y.createdAt || 0).getTime();
+    return (updatedY || 0) - (updatedX || 0) || String(x.title).localeCompare(String(y.title));
+  });
+
+  const hasFilters = Boolean(filter || cat || st);
+  if (clearButton) {
+    clearButton.hidden = !hasFilters;
+    clearButton.onclick = () => {
+      if (searchInput) searchInput.value = '';
+      const category = document.getElementById('kbFilter');
+      const status = document.getElementById('kbStatusFilter');
+      if (category) category.value = '';
+      if (status) status.value = '';
+      renderKB();
+    };
+  }
+  if (resultsTitle) resultsTitle.textContent = hasFilters ? `${matches.length} matching article${matches.length === 1 ? '' : 's'}` : 'Explore the Knowledge Base';
+  if (resultsMeta) resultsMeta.textContent = hasFilters
+    ? 'Results update as you search or change categories.'
+    : `${visible.length} published article${visible.length === 1 ? '' : 's'}${isStaff() && drafts.length ? ` · ${drafts.length} awaiting review` : ''} · Browse practical IT guides and troubleshooting instructions.`;
 
   grid.innerHTML = '';
-  if (!list.length) { if (empty) empty.style.display = 'flex'; return; }
+  if (!matches.length) {
+    if (empty) {
+      empty.style.display = 'flex';
+      const noArticles = visible.length === 0;
+      empty.innerHTML = `<i class="fas ${noArticles ? 'fa-book-open' : 'fa-magnifying-glass'}"></i><p>${noArticles ? 'No published Knowledge Base articles are available yet.' : 'No articles match your search.'}</p>${!noArticles ? '<button type="button" class="btn btn-ghost" id="kbEmptyClear">Clear search and filters</button>' : ''}`;
+      empty.querySelector('#kbEmptyClear')?.addEventListener('click', () => clearButton?.click());
+    }
+    return;
+  }
   if (empty) empty.style.display = 'none';
 
-  list.forEach(a => {
-    const h = articleHealth(a);
-    const card = document.createElement('div');
+  matches.forEach(a => {
+    const health = articleHealth(a);
+    const words = String(a.content || '').trim().split(/\s+/).filter(Boolean).length;
+    const readMinutes = Math.max(1, Math.ceil(words / 200));
+    const updated = kbFormatDate(a.updatedAt || a.ts || a.createdAt);
+    const preview = articlePreview(a.content);
+    const card = document.createElement('article');
     card.className = 'kb-card' + (a._st === 'draft' ? ' kb-draft' : '');
     card.dataset.id = a.id;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `Read article: ${a.title || 'Untitled article'}`);
     card.innerHTML = `
       <div class="kb-card-header">
-        <div class="kb-card-title">${escapeHtml(a.title)}</div>
+        <div class="kb-card-title">${escapeHtml(a.title || 'Untitled article')}</div>
         <div class="kb-badges">
           <span class="kb-status ${a._st}">${a._st === 'draft' ? 'Draft' : 'Approved'}</span>
-          ${a.autoGenerated ? `<span class="ai-badge" title="Auto-generated from ticket ${escapeHtml(a.sourceTicketId||'')}"><i class="fas fa-wand-magic-sparkles"></i> Auto</span>` : ''}
-          <span class="cat-badge">${escapeHtml(a.category||'other')}</span>
+          ${a.autoGenerated ? `<span class="ai-badge" title="Auto-generated from ticket ${escapeHtml(a.sourceTicketId || '')}"><i class="fas fa-wand-magic-sparkles"></i> AI draft</span>` : ''}
         </div>
       </div>
-      <div class="kb-card-body">${escapeHtml(articlePreview(a.content))}</div>
+      <div class="kb-card-body">${escapeHtml(preview)}</div>
+      <div class="kb-card-meta"><span class="cat-badge">${escapeHtml(a.category || 'other')}</span><span><i class="far fa-clock"></i> ${readMinutes} min read</span>${updated ? `<span><i class="far fa-calendar"></i> ${escapeHtml(updated)}</span>` : ''}</div>
       <div class="kb-card-footer">
-        ${(a.tags||[]).slice(0,4).map(t => `<span class="kb-tag">${escapeHtml(t)}</span>`).join('')}
-        ${h.votes ? `<span class="kb-votes ${h.flagged ? 'flagged' : ''}" title="Helpful / not helpful votes"><i class="fas fa-thumbs-up"></i> ${h.helpful} <i class="fas fa-thumbs-down"></i> ${h.unhelpful}</span>` : ''}
+        ${(a.tags || []).slice(0, 3).map(tag => `<span class="kb-tag">${escapeHtml(tag)}</span>`).join('')}
+        ${Number(a.views || 0) ? `<span class="kb-votes"><i class="far fa-eye"></i> ${Number(a.views || 0)} views</span>` : ''}
+        ${health.votes ? `<span class="kb-votes" title="Helpful / not helpful votes"><i class="fas fa-thumbs-up"></i> ${health.helpful}</span>` : ''}
         <div class="kb-card-actions">
-          ${a._st === 'draft' ? `<button class="kb-approve-btn" data-id="${a.id}" title="Approve so the chatbot can use it"><i class="fas fa-check"></i> Approve</button>` : ''}
-          <button class="kb-edit-btn" data-id="${a.id}" title="Edit"><i class="fas fa-pen"></i></button>
-          <button class="kb-del-btn" data-id="${a.id}" title="Delete"><i class="fas fa-trash"></i></button>
+          ${a._st === 'draft' && isStaff() ? `<button class="kb-approve-btn" data-id="${escapeHtml(a.id)}" type="button" title="Approve so the chatbot can use it"><i class="fas fa-check"></i> Approve</button>` : ''}
+          ${isStaff() ? `<button class="kb-edit-btn" data-id="${escapeHtml(a.id)}" type="button" title="Edit article" aria-label="Edit article"><i class="fas fa-pen"></i></button><button class="kb-del-btn" data-id="${escapeHtml(a.id)}" type="button" title="Delete article" aria-label="Delete article"><i class="fas fa-trash"></i></button>` : ''}
         </div>
       </div>`;
     grid.appendChild(card);
   });
 
-  grid.querySelectorAll('.kb-card').forEach(c => c.addEventListener('click', () => openKBView(c.dataset.id)));
-  grid.querySelectorAll('.kb-edit-btn').forEach(b    => b.addEventListener('click', e => { e.stopPropagation(); openKBModal(b.dataset.id); }));
-  grid.querySelectorAll('.kb-del-btn').forEach(b     => b.addEventListener('click', e => { e.stopPropagation(); deleteKBArticle(b.dataset.id); }));
-  grid.querySelectorAll('.kb-approve-btn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setKBStatus(b.dataset.id, 'approved'); }));
+  grid.querySelectorAll('.kb-card').forEach(card => {
+    const open = () => openKBView(card.dataset.id);
+    card.addEventListener('click', event => { if (!event.target.closest('button')) open(); });
+    card.addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === card) { event.preventDefault(); open(); } });
+  });
+  grid.querySelectorAll('.kb-edit-btn').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); openKBModal(button.dataset.id); }));
+  grid.querySelectorAll('.kb-del-btn').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); deleteKBArticle(button.dataset.id); }));
+  grid.querySelectorAll('.kb-approve-btn').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); setKBStatus(button.dataset.id, 'approved'); }));
+}
+function kbFormatDate(value) {
+  if (!value) return '';
+  try {
+    const date = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch (_) { return ''; }
+}
+
+function kbSlug(value) {
+  return String(value || '').toLowerCase().trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'section';
 }
 
 function openKBView(id) {
   const a = kbCache.find(x => x.id === id); if (!a) return;
   const st = effectiveStatus(a), h = articleHealth(a);
-  document.getElementById('kbViewTitle').textContent = a.title;
-  document.getElementById('kbViewBody').innerHTML = `
-    <div class="kb-view-meta">
-      <span class="kb-status ${st}">${st === 'draft' ? 'Draft: not used by the chatbot' : 'Approved'}</span>
-      <span class="cat-badge">${escapeHtml(a.category||'other')}</span>
-      ${a.autoGenerated ? `<span class="ai-badge"><i class="fas fa-wand-magic-sparkles"></i> Auto-generated${a.sourceTicketId ? ' from ' + escapeHtml(a.sourceTicketId) : ''}</span>` : ''}
-      <span class="kb-votes ${h.flagged ? 'flagged' : ''}"><i class="fas fa-thumbs-up"></i> ${h.helpful} <i class="fas fa-thumbs-down"></i> ${h.unhelpful}${h.flagged ? ' · needs review' : ''}</span>
-    </div>
-    ${(a.tags||[]).length ? `<div class="kb-view-tags">${a.tags.map(t => `<span class="kb-tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
-    <div class="kb-article msg-text">${formatMessageText(a.content)}</div>
-    ${a.autoGenerated && st === 'draft' ? '<p class="field-hint"><i class="fas fa-circle-info"></i> Written by AI from the resolved ticket. Check every step is correct, edit if needed, then approve.</p>' : ''}`;
-  const act = document.getElementById('kbViewActions'); act.innerHTML = '';
-  const mk = (cls, html, fn) => { const b = document.createElement('button'); b.className = cls; b.innerHTML = html; b.addEventListener('click', fn); act.appendChild(b); };
-  if (st === 'draft') mk('btn', '<i class="fas fa-check"></i> Approve', () => setKBStatus(id, 'approved'));
-  else                mk('btn btn-ghost', '<i class="fas fa-eye-slash"></i> Unpublish', () => setKBStatus(id, 'draft'));
-  mk('btn btn-ghost', '<i class="fas fa-pen"></i> Edit', () => openKBModal(id));
-  if (h.votes) mk('btn btn-ghost', '<i class="fas fa-rotate-left"></i> Reset votes', () => resetKBVotes(id));
+  const body = document.getElementById('kbViewBody');
+  const act = document.getElementById('kbViewActions');
+  const rawContent = String(a.content || '');
+  const wordCount = rawContent.trim() ? rawContent.trim().split(/\s+/).length : 0;
+  const readMinutes = Math.max(1, Math.ceil(wordCount / 200));
+  const updated = kbFormatDate(a.updatedAt || a.ts || a.createdAt);
+  const headingLines = rawContent.split('\n').map(line => line.trim()).filter(line => /^#{1,4}\s+/.test(line));
+  const toc = headingLines.map((line, index) => {
+    const label = line.replace(/^#{1,4}\s+/, '').trim();
+    return { label, id: `kb-section-${index}-${kbSlug(label)}` };
+  });
+  const related = kbCache.filter(item => item.id !== id && effectiveStatus(item) === 'approved')
+    .map(item => {
+      const sameCategory = item.category && item.category === a.category ? 2 : 0;
+      const tagsA = new Set((a.tags || []).map(tag => String(tag).toLowerCase()));
+      const sharedTags = (item.tags || []).filter(tag => tagsA.has(String(tag).toLowerCase())).length;
+      return { item, score: sameCategory + sharedTags };
+    }).filter(entry => entry.score > 0)
+    .sort((x, y) => y.score - x.score || String(x.item.title).localeCompare(String(y.item.title)))
+    .slice(0, 3).map(entry => entry.item);
+
+  document.getElementById('kbViewTitle').textContent = 'Knowledge Base article';
+  body.innerHTML = `
+    <div class="kb-reader">
+      <header class="kb-reader-hero">
+        <div class="kb-reader-eyebrow"><i class="fas fa-book-open"></i> KELVINET KNOWLEDGE BASE</div>
+        <h1>${escapeHtml(a.title || 'Untitled article')}</h1>
+        <div class="kb-reader-meta">
+          <span class="cat-badge">${escapeHtml(a.category || 'other')}</span>
+          <span><i class="far fa-clock"></i> ${readMinutes} min read</span>
+          ${updated ? `<span><i class="far fa-calendar"></i> Updated ${escapeHtml(updated)}</span>` : ''}
+          <span class="kb-status ${st}">${st === 'draft' ? 'Draft · not used by AI' : 'Approved'}</span>
+        </div>
+        ${a.autoGenerated ? `<div class="kb-reader-source"><i class="fas fa-wand-magic-sparkles"></i> AI-drafted${a.sourceTicketId ? ` from ticket ${escapeHtml(a.sourceTicketId)}` : ''}</div>` : ''}
+        ${(a.tags || []).length ? `<div class="kb-view-tags">${a.tags.map(tag => `<span class="kb-tag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
+      </header>
+      <div class="kb-reader-layout ${toc.length ? 'has-toc' : 'no-toc'}">
+        ${toc.length ? `<aside class="kb-reader-toc"><strong>ON THIS PAGE</strong><nav aria-label="Article contents">${toc.map(item => `<a href="#${item.id}">${escapeHtml(item.label)}</a>`).join('')}</nav></aside>` : ''}
+        <article class="kb-reader-article msg-text" id="kbReaderArticle">${formatMessageText(rawContent)}</article>
+      </div>
+      ${a.autoGenerated && st === 'draft' ? '<div class="kb-reader-review-note"><i class="fas fa-circle-info"></i><span>This article was generated from a resolved ticket. Verify the technical steps and accuracy before approving it.</span></div>' : ''}
+      ${related.length ? `<section class="kb-related"><h3><i class="fas fa-link"></i> Related articles</h3><div class="kb-related-grid">${related.map(item => `<button type="button" class="kb-related-card" data-related-id="${escapeHtml(item.id)}"><span>${escapeHtml(item.category || 'other')}</span><strong>${escapeHtml(item.title || 'Untitled article')}</strong><i class="fas fa-arrow-right"></i></button>`).join('')}</div></section>` : ''}
+      <footer class="kb-reader-footer"><span><i class="fas fa-chart-bar"></i> ${h.helpful} found helpful · ${h.unhelpful} not helpful</span><span class="kb-reader-feedback-label">Was this article useful? Your feedback on AI answers is collected in the chat.</span></footer>
+    </div>`;
+
+  // Add stable in-page anchors to rendered Markdown headings and connect the TOC.
+  const renderedHeadings = body.querySelectorAll('#kbReaderArticle h5.msg-h');
+  renderedHeadings.forEach((heading, index) => {
+    if (toc[index]) heading.id = toc[index].id;
+  });
+  body.querySelectorAll('[data-related-id]').forEach(button => {
+    button.addEventListener('click', () => openKBView(button.dataset.relatedId));
+  });
+  body.querySelectorAll('.kb-reader-toc a').forEach(link => {
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      const target = document.getElementById(link.hash.slice(1));
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  act.innerHTML = '';
+  const mk = (cls, html, fn) => { const button = document.createElement('button'); button.className = cls; button.innerHTML = html; button.addEventListener('click', fn); act.appendChild(button); };
+  if (st === 'draft') mk('btn', '<i class="fas fa-check"></i> Approve article', () => setKBStatus(id, 'approved'));
+  else if (isStaff()) mk('btn btn-ghost', '<i class="fas fa-eye-slash"></i> Unpublish', () => setKBStatus(id, 'draft'));
+  if (isStaff()) mk('btn btn-ghost', '<i class="fas fa-pen"></i> Edit article', () => openKBModal(id));
+  if (isStaff() && h.votes) mk('btn btn-ghost', '<i class="fas fa-rotate-left"></i> Reset feedback', () => resetKBVotes(id));
   openModal('kbViewBackdrop');
 }
 
@@ -2223,6 +2373,54 @@ async function resetKBVotes(id) {
   } catch (e) { console.error('[KB votes]', e); showToast('Could not reset votes.', 'error'); }
 }
 
+function updateKBPreview() {
+  const content = document.getElementById('kbContent');
+  const preview = document.getElementById('kbLivePreview');
+  const count = document.getElementById('kbEditorWordCount');
+  if (!content || !preview) return;
+  const value = content.value.trim();
+  preview.innerHTML = value ? formatMessageText(value) : '<div class="kb-preview-placeholder">Start writing to see your article here.</div>';
+  if (count) {
+    const words = value ? value.split(/\s+/).filter(Boolean).length : 0;
+    count.textContent = `${words} ${words === 1 ? 'word' : 'words'}`;
+  }
+}
+
+function insertKBFormatting(type) {
+  const input = document.getElementById('kbContent');
+  if (!input) return;
+  const start = input.selectionStart, end = input.selectionEnd;
+  const selected = input.value.slice(start, end);
+  const templates = {
+    heading: `## ${selected || 'Section heading'}`,
+    bold: `**${selected || 'important text'}**`,
+    bullet: `- ${selected || 'List item'}`,
+    number: `1. ${selected || 'Step description'}`,
+    code: `\`\`\`\n${selected || 'code goes here'}\n\`\`\``,
+    note: `> [!NOTE] ${selected || 'Add an important note for the reader.'}`
+  };
+  const insertion = templates[type];
+  if (!insertion) return;
+  const before = input.value.slice(0, start), after = input.value.slice(end);
+  const prefix = before && !before.endsWith('\n') ? '\n' : '';
+  const suffix = after && !after.startsWith('\n') ? '\n' : '';
+  input.value = before + prefix + insertion + suffix + after;
+  const cursor = (before + prefix + insertion).length;
+  input.focus(); input.setSelectionRange(cursor, cursor);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function setKBMobileView(view) {
+  const workspace = document.getElementById('kbEditorWorkspace');
+  if (!workspace) return;
+  workspace.dataset.mobileView = view;
+  document.querySelectorAll('[data-kb-mobile-view]').forEach(button => {
+    const active = button.dataset.kbMobileView === view;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
 function openKBModal(editId = null, prefill = null) {
   editingKBId   = editId;
   pendingGapIds = prefill?.gapIds || [];
@@ -2239,6 +2437,8 @@ function openKBModal(editId = null, prefill = null) {
     titleIn.value = prefill?.title || ''; catIn.value = prefill?.category || 'other';
     tagsIn.value  = prefill?.tags  || ''; contIn.value = prefill?.content || ''; statIn.value = 'approved';
   }
+  setKBMobileView('editor');
+  updateKBPreview();
   openModal('kbModalBackdrop'); titleIn.focus();
 }
 
@@ -2824,6 +3024,9 @@ function bindAppEvents() {
   document.getElementById('saveKbBtn')?.addEventListener('click', saveKBArticle);
   document.getElementById('cancelKbBtn')?.addEventListener('click',  () => closeModal('kbModalBackdrop'));
   document.getElementById('cancelKbBtn2')?.addEventListener('click', () => closeModal('kbModalBackdrop'));
+  document.getElementById('kbContent')?.addEventListener('input', updateKBPreview);
+  document.querySelectorAll('[data-kb-format]').forEach(button => button.addEventListener('click', () => insertKBFormatting(button.dataset.kbFormat)));
+  document.querySelectorAll('[data-kb-mobile-view]').forEach(button => button.addEventListener('click', () => setKBMobileView(button.dataset.kbMobileView)));
   document.getElementById('kbSearch')?.addEventListener('input',  () => renderKB());
   document.getElementById('kbFilter')?.addEventListener('change', () => renderKB());
   // Dashboard refresh
