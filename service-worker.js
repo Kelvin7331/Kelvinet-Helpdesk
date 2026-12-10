@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const SW_VERSION = 'kelvinet-helpdesk-pwa-v2';
+const SW_VERSION = 'kelvinet-helpdesk-pwa-v2.1';
 const APP_CACHE = `${SW_VERSION}-app`;
 const CDN_CACHE = `${SW_VERSION}-cdn`;
 
