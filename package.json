@@ -1,3 +1,4 @@
+
 {
   "name": "kelvinet-smart-it-helpdesk",
   "version": "1.0.0",
@@ -5,5 +6,8 @@
   "description": "Kelvinet Smart IT Helpdesk SaaS backend",
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
   }
 }
