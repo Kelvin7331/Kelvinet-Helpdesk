@@ -1,0 +1,9 @@
+{
+  "name": "kelvinet-smart-it-helpdesk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kelvinet Smart IT Helpdesk SaaS backend",
+  "engines": {
+    "node": ">=20"
+  }
+}
