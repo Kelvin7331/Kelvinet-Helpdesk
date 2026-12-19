@@ -2713,6 +2713,31 @@ async function sendResetEmail(email) {
   } catch (e) { console.error('[Reset]', e); showToast('Could not send the reset email.', 'error'); }
 }
 
+function getInitials(u = {}) {
+  const firstChar = (str) => [...str][0] || '';
+
+  const name = (u.name || '').trim();
+  if (name) {
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (firstChar(parts[0]) + firstChar(parts[parts.length - 1])).toUpperCase();
+    }
+    return firstChar(parts[0]).toUpperCase() || '?';
+  }
+
+  const email = (u.email || '').trim();
+  if (email) {
+    const local = email.split('@')[0] || '';
+    const emailParts = local.split(/[._-]+/).filter(Boolean);
+    if (emailParts.length >= 2) {
+      return (firstChar(emailParts[0]) + firstChar(emailParts[1])).toUpperCase();
+    }
+    return firstChar(local).toUpperCase() || '?';
+  }
+
+  return '?';
+}
+
 function openUserDetail(uid) {
   const u = usersCache.find(x => x.uid === uid); if (!u) return;
   userDetailUid = uid;
@@ -2722,7 +2747,7 @@ function openUserDetail(uid) {
   const recent = [...st.list].sort((a, b) => msOf(b.ts) - msOf(a.ts)).slice(0, 5);
   document.getElementById('userDetailBody').innerHTML = `
     <div class="ud-head">
-      <div class="user-avatar ud-avatar">${escapeHtml((u.name || u.email || '?').charAt(0).toUpperCase())}</div>
+      <div class="user-avatar ud-avatar">${escapeHtml(getInitials(u))}</div>
       <div>
         <div class="ud-name">${escapeHtml(u.name || '—')}${self ? ' <span class="you-tag">you</span>' : ''}</div>
         <div class="muted">${escapeHtml(u.email || '')}</div>
